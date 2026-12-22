@@ -1,0 +1,339 @@
+DONUT MANAGER 4.5  |  COMMANDS FOR TERMUX AND UBUNTU
+
+Use the original Donut_Manager_4.5.zip from this release. It contains the
+application and tests. Keep all personal data, PEM files, dashboard passwords,
+VPN credentials and backup files off GitHub, even in a private repository.
+
+Choose a path
+  Existing VPS upgrade     1, 2, 3, 4, 8
+  Direct phone upload      1, 3B, 4, 8
+  Encrypted backup only    3, 5
+  Transfer to a new VPS    3, 6, 7, 8
+  Install without data     3 on the new VPS, then 9 and 8
+
+The upgrade and migration tools support the standard 4.2, 4.3, 4.4 and 4.5
+systemd installation in ~/donut-manager with its bundled Node runtime and
+/etc/donut-vpn. Run them as the original Ubuntu SSH user with sudo access.
+Use one maintenance command at a time. Avoid changing settings or starting
+and stopping bots during a snapshot. Expect a short disconnect during
+maintenance. Do not delete or unzip over the live installation.
+
+1  |  Prepare Termux on Android
+
+Download the release ZIP to Downloads. Run the next two commands once.
+Allow the storage prompt before continuing.
+
+pkg install -y openssh git gh unzip coreutils
+termux-setup-storage
+
+Check the ZIP in the same Termux session.
+
+ZIP="$HOME/storage/downloads/Donut_Manager_4.5.zip"
+unzip -tq "$ZIP"
+
+If you want to use SCP, put the SSH keys in your private Termux home, for
+example ~/.ssh/old.pem and ~/.ssh/new.pem. Use the actual paths if different.
+Use chmod 600 on each key. Replace OLD_IP and NEW_IP with public IPv4s
+wherever shown. Verify SSH host fingerprints before accepting a new host.
+
+2  |  Upload clean code and the ZIP to a NEW private GitHub repo from Termux
+
+This creates NotIND/donut-manager-v45 and tag v4.5.0. Sign in as NotIND.
+It leaves existing repositories and history intact. If you choose a different
+repository name, change it in both sections 2 and 3A.
+
+gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
+
+(
+  set -eu
+  ZIP="$HOME/storage/downloads/Donut_Manager_4.5.zip"
+  REPO=NotIND/donut-manager-v45
+  WORK=$(mktemp -d)
+  mkdir "$WORK/code"
+  cp "$ZIP" "$WORK/Donut_Manager_4.5.zip"
+  cd "$WORK"
+  sha256sum Donut_Manager_4.5.zip > Donut_Manager_4.5.zip.sha256
+  unzip -q Donut_Manager_4.5.zip -d code
+  cd code
+  test -f scripts/vps.py
+  test ! -e data
+  git init -b main
+  git config user.name NotIND
+  git config user.email "$(gh api user --jq .id)+NotIND@users.noreply.github.com"
+  git add -- .gitignore package.json install.sh start.sh README.md TESTING.md INSTALL_4.5.txt src public scripts tests
+  git commit -m "Donut Manager 4.5"
+  gh repo create "$REPO" --private --source=. --remote=origin --push
+  gh release create v4.5.0 ../Donut_Manager_4.5.zip ../Donut_Manager_4.5.zip.sha256 --repo "$REPO" --title "Donut Manager 4.5" --notes "Maintenance protection and continuous online timers"
+)
+
+If the push succeeded and only the final release step failed, run this from
+the same Termux session, with the ZIP still in Downloads.
+
+(
+  set -eu
+  cd "$HOME/storage/downloads"
+  sha256sum Donut_Manager_4.5.zip > Donut_Manager_4.5.zip.sha256
+  gh release create v4.5.0 Donut_Manager_4.5.zip Donut_Manager_4.5.zip.sha256 -R NotIND/donut-manager-v45 --title "Donut Manager 4.5" --notes "Donut Manager 4.5 release"
+)
+
+3  |  Get the release onto a VPS
+
+Use 3A or 3B. Use the same method on a fresh target when migrating.
+If the release is already staged in ~/dm45 you can skip this section.
+
+3A  |  Download the GitHub release on Ubuntu
+
+ssh -i ~/.ssh/old.pem ubuntu@OLD_IP
+
+Run on the VPS. Private repositories require authentication. If you prefer
+to keep your GitHub login off the VPS, use 3B.
+
+sudo apt-get update && sudo apt-get install -y gh unzip gnupg python3
+gh auth login --hostname github.com --git-protocol https --web
+(
+  set -eu
+  cd "$HOME"
+  test ! -e "$HOME/dm45"
+  WORK=$(mktemp -d)
+  cd "$WORK"
+  gh release download v4.5.0 -R NotIND/donut-manager-v45 -p 'Donut_Manager_4.5.zip*'
+  sha256sum -c Donut_Manager_4.5.zip.sha256
+  unzip -tq Donut_Manager_4.5.zip
+  unzip -q Donut_Manager_4.5.zip -d "$HOME/dm45"
+  test -f "$HOME/dm45/scripts/vps.py"
+)
+
+After a temporary login you can run gh auth logout --hostname github.com.
+
+3B  |  Direct SCP upload from Termux, no GitHub login needed on the VPS
+
+scp -i ~/.ssh/old.pem ~/storage/downloads/Donut_Manager_4.5.zip ubuntu@OLD_IP:~/
+ssh -i ~/.ssh/old.pem ubuntu@OLD_IP
+
+Run on Ubuntu.
+
+sudo apt-get update && sudo apt-get install -y unzip gnupg python3
+cd "$HOME" && test ! -e dm45 && unzip -tq Donut_Manager_4.5.zip && unzip -q Donut_Manager_4.5.zip -d dm45
+test -f "$HOME/dm45/scripts/vps.py" && echo 'Release staged'
+
+4  |  Upgrade in place on the existing Ubuntu VPS
+
+Check your installed version. The check-only command runs the native worker
+socket tests and the installed Java and Bedrock codec checks before copying.
+
+cd "$HOME" && grep '"version"' donut-manager/package.json
+bash "$HOME/dm45/scripts/upgrade-vps.sh" --check-only
+
+After checks pass, run the upgrade. It repeats the preflight and takes a
+verified private snapshot under ~/donut-private before changing files.
+An encrypted export is optional. On 4.4 upgrade first to retain live timing.
+
+bash "$HOME/dm45/scripts/upgrade-vps.sh"
+
+The upgrade retains data, user settings, saved Microsoft sessions, dashboard
+password, installed dependencies and VPN files. It captures active 4.2/4.3
+profiles and enables the dashboard, admin socket and previously active workers
+at boot. On a failed health check it attempts to roll back the old code.
+The local snapshot contains plaintext secrets. Keep it private.
+For an active 4.4 installation, the tool takes the last visible Total online
+value from each available worker before shutdown. This seeds the new run
+timer. Lost time from a previously restarted 4.4 process cannot be recovered.
+If you want this carryover, upgrade before restarting or stopping 4.4.
+
+If your previous installation was 4.2 or you skipped the earlier 4.3 VPN
+service update, apply that existing service fix once after the app upgrade.
+
+sudo bash "$HOME/donut-manager/scripts/upgrade-vpn-services.sh"
+
+Continue with section 8. If any check fails, keep the original installation,
+read the error and check the service logs in section 8. Avoid uninstall scripts.
+
+5  |  Encrypted backup while keeping the same VPS
+
+On 4.4 the old host resets in-memory counters on restart. Upgrade first if
+you want to keep the live timer on that host. For a move, section 6 captures
+active 4.4 totals directly without requiring an upgrade on the old host.
+
+Run on the existing VPS. Use a unique passphrase of at least 12 characters.
+Keep it separately. The command briefly stops the dashboard and workers for
+a consistent snapshot, verifies decryption, then restarts them. The backup
+includes accounts, auth cache, password, settings, logs, worker journals,
+VPN profiles and credentials, plus a copy of the application source.
+It omits downloaded runtimes, live sockets, dependency folders and Git history.
+
+python3 "$HOME/dm45/scripts/vps.py" backup "$HOME/dm-backup.tar.gz.gpg"
+sha256sum "$HOME/dm-backup.tar.gz.gpg"
+
+For later backups, use a new filename. Download a private copy from Termux.
+
+scp -i ~/.ssh/old.pem ubuntu@OLD_IP:dm-backup.tar.gz.gpg "$HOME/"
+sha256sum "$HOME/dm-backup.tar.gz.gpg"
+
+Compare the two hashes. Use section 6 for an actual move so the accounts
+cannot log in from both VPSs. Never put either backup in the release repo.
+
+6  |  Move to a new VPS and prevent duplicate logins
+
+First prepare the NEW VPS using 3A or 3B with new.pem and NEW_IP. Stop after
+staging the release. Leave ~/donut-manager absent on that machine.
+
+On the OLD VPS run the following. This is the cutover step. It stops bots,
+verifies an encrypted backup, then leaves the old dashboard, admin socket
+and workers disabled and the managed tunnels stopped. Keep the original VPS
+and files until the new system works.
+
+python3 "$HOME/dm45/scripts/vps.py" migrate "$HOME/dm-transfer.tar.gz.gpg" && sha256sum "$HOME/dm-transfer.tar.gz.gpg"
+
+On Termux, copy only the encrypted file. Keep the SSH keys on your phone.
+
+(
+  set -eu
+  cd "$HOME"
+  test ! -e dm-transfer.tar.gz.gpg
+  scp -i ~/.ssh/old.pem ubuntu@OLD_IP:dm-transfer.tar.gz.gpg .
+  sha256sum dm-transfer.tar.gz.gpg
+  scp -i ~/.ssh/new.pem dm-transfer.tar.gz.gpg ubuntu@NEW_IP:~/
+)
+ssh -i ~/.ssh/new.pem ubuntu@NEW_IP
+
+7  |  Restore on the NEW Ubuntu VPS
+
+Compare this hash to the one on the old VPS before restoring.
+
+sha256sum "$HOME/dm-transfer.tar.gz.gpg"
+
+Use the next block on a fresh VPS with no existing Donut Manager instance.
+If using a non-AWS VPS, enter its public IPv4 when prompted. The installer
+uses port 3000 by default. To choose another port run export PORT=YOUR_PORT
+before this block. It installs the dependencies, runs codec checks and
+enables the service and previously enabled worker slots for automatic startup.
+
+(
+  set -eu
+  cd "$HOME"
+  test ! -e donut-manager
+  test ! -e /etc/donut-vpn
+  cp -a dm45 donut-manager
+  cd donut-manager
+  python3 scripts/vps.py restore "$HOME/dm-transfer.tar.gz.gpg"
+)
+
+The restore checks the archive and hashes before installing data. It reuses
+your dashboard password, re-creates TLS for the new IP and detects the new
+network gateway. Microsoft or the VPN provider may require reauthentication.
+Verify each bot and its assigned VPN in the dashboard.
+
+If you mistyped the passphrase before any data was imported, retry with
+cd ~/donut-manager && python3 scripts/vps.py restore "$HOME/dm-transfer.tar.gz.gpg"
+
+If the installer failed after importing data, inspect the error first.
+If no dashboard unit exists, fix the reported issue and rerun the installer
+from ~/donut-manager. Once the installer is working, before starting workers,
+finish the pending restore.
+
+cd ~/donut-manager
+test -f /etc/systemd/system/donut-manager.service || bash install.sh
+python3 scripts/vps.py finish-restore
+
+To abort the move, first stop and disable the new instance if installed.
+Run the following block only on the NEW host when reverting a move.
+
+(
+  set -eu
+  sudo systemctl disable --now donut-manager.service donut-vpn-admin.socket
+  for i in 1 2 3 4 5; do
+    sudo systemctl disable --now "dmvpn-worker@$i.service"
+    sudo systemctl stop "dmvpn-openvpn@$i.service" "dmvpn-net@$i.service"
+  done
+)
+
+Only after the new workers are off, run this on the OLD host.
+
+python3 "$HOME/dm45/scripts/vps.py" resume-old
+
+8  |  24/7 startup and checks
+
+Run on the VPS you are keeping. Do not run this on the retired VPS.
+
+cd ~/donut-manager
+sudo systemctl enable --now donut-manager.service donut-vpn-admin.socket
+systemctl is-enabled donut-manager.service donut-vpn-admin.socket
+systemctl is-active donut-manager.service donut-vpn-admin.socket
+systemctl list-units --all 'dmvpn-worker@*.service' 'dmvpn-openvpn@*.service' --no-pager
+systemctl show -p Environment --value donut-manager.service
+openssl x509 -in data/tls-cert.pem -noout -fingerprint -sha256
+cat data/dashboard-password
+
+Use https://YOUR_VPS_PUBLIC_IP:3000 with username admin. Use the configured
+port if different. Restrict inbound TCP 3000 and SSH to your own IP in the
+cloud firewall. Check the certificate fingerprint through trusted SSH before
+entering credentials. Keep the displayed password private.
+
+Open VPN configuration and connect only your configured slots. Start the
+bots you want running. For Bedrock sneak, enable experimental stationary
+input on a stopped 1.26.60 profile, then enable Hold sneak. You may close
+Termux or disconnect SSH. Press Stop to cancel a bot's future reconnects.
+
+Check the boot status of a configured slot, replacing 1 if necessary.
+
+systemctl is-enabled dmvpn-worker@1.service
+systemctl is-active dmvpn-net@1.service dmvpn-openvpn@1.service dmvpn-worker@1.service
+
+If an already configured slot failed, check its logs before reconnecting
+it in the dashboard. Useful commands follow.
+
+sudo journalctl -u donut-manager.service -n 60 --no-pager
+sudo journalctl -u 'dmvpn-worker@*.service' --since '15 minutes ago' --no-pager
+sudo journalctl -u 'dmvpn-openvpn@*.service' --since '15 minutes ago' --no-pager
+
+To run the installed checks without logging in to Minecraft, use the
+following block from the VPS.
+
+(
+  set -eu
+  cd ~/donut-manager
+  export PATH="$PWD/.runtime/node/bin:$PATH"
+  node --test
+  node scripts/check-java-menu.js
+  node scripts/check-bedrock.js
+  python3 -B tests/vps-maintenance.py
+)
+
+For a live check, use one bot on a server you administer. Open /home, click
+a destination, confirm crouching from another client, and open /settings.
+Disconnect it from the server and check the countdown. Stop it during a
+retry to verify cancellation. Verify that only started profiles resume after
+a service restart during a maintenance window.
+
+Maintenance protection and timer settings
+
+In Account profiles open Auto recovery & reconnect. Save a direct command
+that already takes this account to its destination without a menu. Examples
+include /home farm and /home 3 if those names exist on your server. Use your
+actual home name or number. Do not add a second automatic command.
+The three layers turn on automatically for supported saved destinations.
+
+1. Server notices and maintenance kicks flag affected profiles. A bot that
+   stays AFK is left alone. Joining uses the usual 5 to 30 second retry delay.
+2. A rejected saved home command is retried every 30 seconds while maintenance
+   replies continue. An explicit end notice can advance a retry to five seconds.
+3. A server success message or movement of at least eight blocks after sending
+   the command stops further retries. If the server goes silent, three extra
+   attempts use 30, 60 and 120 second delays. Check the card if unconfirmed.
+
+Only /home, /homes or /warp with zero or one simple destination are eligible.
+A slash command that opens a selector still requires you to choose the item.
+There are no automatic payments, clicks, manual chat replays or logouts.
+Clear the saved command to disable home recovery. Stop cancels the whole run.
+Online this run pauses on disconnect and continues after a successful spawn.
+A manual Stop followed by Start begins a new run. Total online is separate.
+
+9  |  Fresh install without restoring any accounts
+
+Use only on a new Ubuntu VPS after staging the release with section 3.
+
+cd "$HOME" && test ! -e donut-manager && cp -a dm45 donut-manager && cd donut-manager && bash install.sh
+
+Use section 8 to open the dashboard. Save your permitted server settings,
+configure the VPN slots, sign in and start your bots.

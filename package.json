@@ -1,0 +1,23 @@
+{
+  "name": "donut-afk-manager",
+  "version": "4.5.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "backup": "node scripts/backup.js",
+    "postinstall": "node scripts/patch-protocol.js"
+  },
+  "dependencies": {
+    "mineflayer": "git+https://github.com/PrismarineJS/mineflayer.git#5a252e6d258882b042e60e21c37d552cdf3b3380",
+    "prismarine-auth": "3.1.1",
+    "socks": "^2.8.3"
+  },
+  "overrides": {
+    "minecraft-protocol": "1.68.0"
+  }
+}
